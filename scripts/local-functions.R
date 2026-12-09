@@ -235,11 +235,13 @@ add_recommendation_1 = function(df){
           dplyr::recode_values(
             G07Q40,
             c("AO01", "AO02") ~ "recommend",
-            "AO03" ~ "not recommend"
+            "AO03" ~ "not recommend",
+            c("AO04","AO05", "")   ~ "Didn't answer",
           ),
           levels = c(
             "recommend",
-            "not recommend"
+            "not recommend",
+              "Didn't answer"
           )
         )
       ) 
@@ -349,15 +351,15 @@ add_satisfaction_1 = function(df)
             satisfaction = factor(
               dplyr::recode_values(
                 G07Q39,
-                "AO01" ~ "Very satisfied",
-                "AO02" ~ "Satisfied",
-                c("AO03", "AO04", "AO05") ~ "Not satisfied",
+                c("AO01", "AO02") ~ "Satisfied/Very satisfied",
+                "AO03" ~ "Neither",
+                c("AO04", "AO05") ~ "Not satisfied",
                 c("AO06", "AO07") ~ "I don't know/I prefer not to answer",
                   "" ~ "Didn't answer"
               ),
               levels = c(
-                "Very satisfied",
-                "Satisfied",
+                "Satisfied/Very satisfied",
+                "Neither",
                 "Not satisfied",
                 "I don't know/I prefer not to answer",
                 "Didn't answer"
@@ -385,21 +387,22 @@ add_satisfaction_2 = function(df){
         df |>
           dplyr::mutate(
             satisfaction = dplyr::case_when(
-              G05Q22_SQ001 == "Y" ~ 1,
-              G05Q22_SQ004 == "Y" ~ 2,
+              G05Q22_SQ001 == "Y" & G05Q22_SQ005 != "Y" ~ 1,
+              G05Q22_SQ004 == "Y" & G05Q22_SQ005 != "Y" ~ 2,
               G05Q22_SQ005 == "Y" ~ 3,
               TRUE ~ 4
-            ),
+            ),              
             satisfaction_bin = dplyr::recode_values(
                 satisfaction,
                 c(1,2) ~ 'satisfied',
-                c(3) ~ 'not satisfied'), 
+                3 ~ 'not satisfied',
+                4 ~ "didn't answer"), 
             satisfaction = factor(
               satisfaction,
               levels = c(1, 2, 3, 4),
               labels = c("very satisfied", "satisfied", "disappointed", "Didn't answer"),
             ordered = TRUE        
-            ),
+            ),           
           )        
         )
     }
@@ -416,7 +419,7 @@ add_satisfaction = function(df, pilot)
     }
 
 
-gt_two_way <- function(
+gt_two_way_old <- function(
     df,
     var1,
     var2 = "country",
@@ -476,6 +479,80 @@ gt_two_way <- function(
     )
 }
 
+gt_two_way <- function(
+    df,
+    var1,
+    var2 = "country",
+    the_title,
+    the_subtitle = "Number of respondents"
+) {
+
+  # Create contingency table
+  tab <- df |>
+    janitor::tabyl(
+      !!rlang::sym(var1),
+      !!rlang::sym(var2)
+    ) |>
+    janitor::adorn_totals(c("row", "col"))
+
+  # Identify count columns (excluding the row variable)
+  count_cols <- names(tab)[-1]
+
+  # Format table and add percentages
+  tab |>
+    dplyr::mutate(
+      dplyr::across(
+        dplyr::all_of(count_cols),
+        ~ as.numeric(as.character(.x))
+      )
+    ) |>
+    dplyr::mutate(
+      Percentage = dplyr::if_else(
+        .data[[var1]] == "Total",
+        100,
+        .data[["Total"]] / sum(.data[["Total"]][.data[[var1]] != "Total"], na.rm = TRUE) * 100          
+      )
+    ) |>
+    gt::gt(rowname_col = var1) |>
+    gt::tab_header(
+      title = the_title,
+      subtitle = the_subtitle
+    ) |>
+    gt::cols_label(
+      .list = stats::setNames(
+        as.list(c(count_cols, "Percentage")),
+        c(count_cols, "Percentage")
+      )
+    ) |>
+    gt::fmt_number(
+      columns = dplyr::all_of(count_cols),
+      decimals = 0,
+      use_seps = TRUE
+    ) |>
+    gt::fmt_percent(
+      columns = "Percentage",
+      decimals = 1,
+      scale_values = FALSE
+    ) |>
+    gt::cols_align(
+      align = "center",
+      columns = everything()
+    ) |>
+    gt::tab_style(
+      style = gt::cell_text(weight = "bold"),
+      locations = gt::cells_body(
+        rows = .data[[var1]] == "Total"
+      )
+    ) |>
+    gt::tab_options(
+      table.font.size = 14,
+      heading.title.font.size = 18,
+      heading.title.font.weight = "bold",
+      table.border.top.width = gt::px(2),
+      table.border.bottom.width = gt::px(2),
+      row.striping.include_table_body = TRUE
+    )
+}
 
 gt_three_way <- function(
     df,
@@ -577,6 +654,161 @@ gt_three_way <- function(
       columns = where(is.numeric),
       decimals = 0,
       use_seps = TRUE
+    ) |>
+    gt::cols_align(
+      align = "center",
+      columns = everything()
+    ) |>
+    gt::tab_style(
+      style = gt::cell_text(weight = "bold"),
+      locations = gt::cells_body(
+        rows = .data[[var1]] == "Total"
+      )
+    ) |>
+    gt::tab_options(
+      table.font.size = 14,
+      heading.title.font.size = 18,
+      heading.title.font.weight = "bold",
+      table.border.top.width = gt::px(2),
+      table.border.bottom.width = gt::px(2),
+      row.striping.include_table_body = TRUE
+    )
+}
+
+
+gt_three_way_percentage <- function(
+    df,
+    var1,
+    var2,
+    var3,
+    the_title,
+    the_subtitle = "Percentage of total respondents"
+) {
+
+  # Two-way contingency table
+  if (is.null(var3)) {
+
+    tab <- df |>
+      janitor::tabyl(
+        !!rlang::sym(var1),
+        !!rlang::sym(var2)
+      ) |>
+      janitor::adorn_totals(c("row", "col")) |>
+      dplyr::mutate(
+        dplyr::across(
+          -all_of(var1),
+          as.numeric
+        )
+      )
+
+    # Calculate percentages using grand total
+    grand_total <- tab |>
+      dplyr::filter(.data[[var1]] == "Total") |>
+      dplyr::pull(Total)
+
+    tab <- tab |>
+      dplyr::mutate(
+        dplyr::across(
+          -all_of(var1),
+          ~ .x / grand_total
+        )
+      )
+
+    return(
+      tab |>
+        gt::gt(rowname_col = var1) |>
+        gt::tab_header(
+          title = the_title,
+          subtitle = the_subtitle
+        ) |>
+        gt::fmt_percent(
+          columns = where(is.numeric),
+          decimals = 1
+        ) |>
+        gt::cols_align(
+          align = "center",
+          columns = everything()
+        ) |>
+        gt::tab_style(
+          style = gt::cell_text(weight = "bold"),
+          locations = gt::cells_body(
+            rows = .data[[var1]] == "Total"
+          )
+        ) |>
+        gt::tab_options(
+          table.font.size = 14,
+          heading.title.font.size = 18,
+          heading.title.font.weight = "bold",
+          row.striping.include_table_body = TRUE
+        )
+    )
+  }
+
+  # Three-way contingency table
+  tab <- df |>
+    dplyr::count(
+      .data[[var3]],
+      .data[[var1]],
+      .data[[var2]],
+      name = "n"
+    ) |>
+    tidyr::pivot_wider(
+      names_from = all_of(var2),
+      values_from = n,
+      values_fill = 0
+    )
+
+  # Add row totals within each var3 group
+  tab <- tab |>
+    dplyr::mutate(
+      Total = rowSums(
+        dplyr::across(where(is.numeric))
+      )
+    )
+
+  # Add total row within each var3 group
+  tab <- tab |>
+    dplyr::group_by(.data[[var3]]) |>
+    dplyr::group_modify(~ dplyr::bind_rows(
+      .x,
+      .x |>
+        dplyr::summarise(
+          dplyr::across(
+            where(is.numeric),
+            sum
+          )
+        ) |>
+        dplyr::mutate(
+          !!var1 := "Total"
+        )
+    )) |>
+    dplyr::ungroup()
+
+  # Calculate grand total (excluding subtotal rows)
+  grand_total <- tab |>
+    dplyr::filter(.data[[var1]] == "Total") |>
+    dplyr::pull(Total) |>
+    sum()
+
+  # Convert all counts to percentages of grand total
+  tab <- tab |>
+    dplyr::mutate(
+      dplyr::across(
+        where(is.numeric),
+        ~ .x / grand_total
+      )
+    )
+
+  # Format table
+  tab |>
+    gt::gt(groupname_col = var3, rowname_col = var1) |>
+    gt::tab_header(
+      title = the_title,
+      subtitle = the_subtitle
+    ) |>
+    gt::fmt_percent(
+      columns = where(is.numeric),
+      decimals = 1
     ) |>
     gt::cols_align(
       align = "center",
